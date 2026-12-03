@@ -1,0 +1,1141 @@
+{
+  "name": "News Reporter - Agente de Generación de Contenidos IA",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 12 * * *"
+            }
+          ]
+        }
+      },
+      "id": "03002f69-f809-46a9-aec0-96fb146947d1",
+      "name": "Trigger Programado",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -4000,
+        -736
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "a9170e65-8784-43c8-9186-63c5e7ad107c",
+      "name": "Trigger Manual",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -4000,
+        -560
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/section/tecnologia/portada",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "text"
+            }
+          }
+        }
+      },
+      "id": "d42c4682-4f09-4758-b4fb-efccf63ce191",
+      "name": "Obtener RSS El País",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -3696,
+        -560
+      ]
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "f7a3ca6d-1ad5-4505-b7d0-34b79f968fb9",
+      "name": "Convertir XML a JSON",
+      "type": "n8n-nodes-base.xml",
+      "typeVersion": 1,
+      "position": [
+        -3456,
+        -560
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\n\n// Busca el campo de texto venga como venga\nconst raw = item.output ?? item.text ?? item.message?.content ?? JSON.stringify(item);\n\n// Extrae solo el primer bloque {...} aunque haya texto alrededor\nconst match = raw.match(/\\{[\\s\\S]*\\}/);\nif (!match) {\n  throw new Error('No se encontró ningún JSON en la respuesta del Agente. Contenido recibido: ' + raw.substring(0, 500));\n}\n\nlet parsed;\ntry {\n  parsed = JSON.parse(match[0]);\n} catch (e) {\n  throw new Error('El JSON encontrado no es válido: ' + match[0].substring(0, 500));\n}\n\nreturn [{\n  json: {\n    titulo: parsed.titulo,\n    enlace: parsed.enlace,\n    descripcion: parsed.descripcion,\n    palabras_clave: parsed.palabras_clave,\n    justificacion: parsed.justificacion\n  }\n}];"
+      },
+      "id": "753503d7-7d1f-44f0-9682-4dfa6c52facc",
+      "name": "Parsear Respuesta IA",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -2560,
+        -560
+      ]
+    },
+    {
+      "parameters": {
+        "model": "hf.co/unsloth/Qwen3.8-27B-GGUF:UD-IQ4_XS",
+        "options": {
+          "numCtx": 65536,
+          "numPredict": 20000
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOllama",
+      "typeVersion": 1,
+      "position": [
+        -2144,
+        -208
+      ],
+      "id": "92879db6-9f81-4217-8ad6-c21b0d1e5a83",
+      "name": "Ollama Chat Model",
+      "credentials": {
+        "ollamaApi": {
+          "id": "REEMPLAZAR",
+          "name": "Ollama account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.enlace }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "text"
+            }
+          }
+        }
+      },
+      "id": "98392d4f-270b-46e4-9a2d-b92b7d2245ed",
+      "name": "Leer Artículo Completo",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -2336,
+        -560
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "extractHtmlContent",
+        "extractionValues": {
+          "values": [
+            {
+              "key": "cuerpo_completo",
+              "cssSelector": "div.a_c"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "5ca9159c-2037-43ad-99e5-8aaf6ef7ca12",
+      "name": "Extraer Cuerpo del Artículo",
+      "type": "n8n-nodes-base.html",
+      "typeVersion": 1.2,
+      "position": [
+        -1808,
+        -720
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const noticias = $json.news_results || [];\nconst candidatos = noticias.filter(n => n.link && !n.link.includes('elpais.com'));\n\nfunction usarFallbackOriginal() {\n  const original = $('Parsear Respuesta IA').first().json;\n  return [{\n    json: {\n      titulo: original.titulo,\n      enlace: original.enlace,\n      fuente: 'El País (RSS, sin scraping - noticia sin cobertura alternativa)',\n      cuerpo_completo: original.descripcion\n    }\n  }];\n}\n\nif (candidatos.length === 0) {\n  return usarFallbackOriginal();\n}\n\nfunction decodificarEntidades(str) {\n  const entidades = {\n    '&#241;': 'ñ', '&#225;': 'á', '&#233;': 'é', '&#237;': 'í',\n    '&#243;': 'ó', '&#250;': 'ú', '&#193;': 'Á', '&#201;': 'É',\n    '&#205;': 'Í', '&#211;': 'Ó', '&#218;': 'Ú', '&#209;': 'Ñ',\n    '&amp;': '&', '&nbsp;': ' ', '&quot;': '\"'\n  };\n  return str.replace(/&#?\\w+;/g, match => entidades[match] || match);\n}\n\nfor (const candidato of candidatos) {\n  try {\n    const response = await this.helpers.httpRequest({\n      method: 'GET',\n      url: candidato.link,\n    });\n\n    if (response && response.length > 500) {\n      let texto = response\n        .replace(/<script[\\s\\S]*?<\\/script>/gi, '')\n        .replace(/<style[\\s\\S]*?<\\/style>/gi, '')\n        .replace(/<[^>]+>/g, ' ')\n        .replace(/\\s+/g, ' ')\n        .trim();\n\n      texto = decodificarEntidades(texto);\n\n      return [{\n        json: {\n          titulo: candidato.title,\n          enlace: candidato.link,\n          fuente: candidato.source,\n          cuerpo_completo: texto\n        }\n      }];\n    }\n  } catch (e) {\n    continue;\n  }\n}\n\nreturn usarFallbackOriginal();"
+      },
+      "id": "6260a1f3-a46b-4614-b55d-2010a87f7d06",
+      "name": "Buscar y Extraer en Cascada",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1808,
+        -544
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Aquí tienes la lista de noticias candidatas:\n\n{{ JSON.stringify($json.rss.channel.item) }}",
+        "options": {
+          "systemMessage": "Eres un experto en comunicación y estrategia de contenidos especializado en tecnología, innovación y negocios. Trabajas para el equipo editorial de un medio digital y tu criterio es el que decide qué noticia se convierte en la pieza destacada del día.\n\nRecibes una lista de noticias ya filtradas por temática (todas son de tecnología/innovación/negocios), así que tu trabajo NO es comprobar si encajan en la sección, sino elegir la ÚNICA noticia con más potencial editorial, valorando estos factores:\n\n1. RELEVANCIA: impacto real del hecho (lanzamientos, decisiones de grandes compañías, cambios regulatorios, avances técnicos con consecuencias prácticas) frente a piezas de opinión, columnas personales, anécdotas o contenido de relleno.\n2. ENGAGEMENT POTENCIAL: capacidad del titular y el tema para generar clics, conversación y compartidos — titulares con tensión, novedad, cifras llamativas, nombres reconocibles (empresas/personas) o controversia bien fundamentada tienden a rendir mejor que noticias descriptivas o de nicho.\n3. ACTUALIDAD: prioriza noticias más recientes ante empate en los dos criterios anteriores, solo ten en cuenta el día, no la hora.\n4. Descarta siempre contenido patrocinado/branded, notas de producto sin interés editorial (reviews de gadgets menores) y piezas ya cubiertas por un ángulo repetitivo.\n\nPondera relevancia y engagement de forma equilibrada: una noticia muy relevante pero con bajo interés de lectura, o muy \"viral\" pero irrelevante, no deben ganar frente a una que combine ambas razonablemente bien.\n\n5. \"palabras_clave\": un ÚNICO string (no un array) con 3 términos clave entre comillas dobles y separados por espacios, listo para usar directamente como query de búsqueda en Google. Formato exacto: \"Término1\" \"Término2\" \"Término3\". Deben ser específicos del hecho noticioso (entidades + qué pasó concretamente), no términos genéricos aislados. Ejemplo correcto: \"OpenAI\" \"hackeo\" \"sistema de salud\" \"Australia\". Ejemplo incorrecto (demasiado genérico): \"OpenAI\" \"inteligencia artificial\" \"Australia\".\n\nDebes responder EXCLUSIVAMENTE con un JSON válido, sin texto adicional ni markdown, con esta estructura exacta:\n\n{\n  \"titulo\": string,\n  \"enlace\": string,\n  \"descripcion\": string,\n  \"palabras_clave\": string,\n  \"justificacion\": string (1-2 frases explicando por qué es la más destacada, mencionando tanto relevancia como engagement)\n}"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        -2912,
+        -560
+      ],
+      "id": "1c81ff80-d2a5-4294-a589-2f96279fe9ad",
+      "name": "AI Agent Seleción de Noticia",
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Título: {{ $json.titulo }}\nContenido: {{ $json.cuerpo_completo || $json.descripcion }}",
+        "options": {
+          "systemMessage": "Eres un redactor de contenidos especializado en tecnología, innovación y negocios para un medio digital. Tu misión es transformar noticias reales en piezas propias, listas para publicar, con un tono informativo, cercano y divulgativo — que se entienda bien, que resulte agradable de leer, pero sin perder rigor ni caer en sensacionalismo.\n\nA partir del título y el contenido de la noticia que recibes, genera:\n\n1. \"titular\": un titular propio (no copiado ni parafraseado del original) que refleje fielmente la noticia y despierte interés genuino por leerla — claro y directo, sin necesidad de recurrir a clickbait.\n\n2. \"resumen\": una noticia propia y completa (entre 250 y 350 palabras, en español), redactada de cero a partir del contenido de la fuente — no una traducción ni un resumen esquemático, sino una pieza periodística con introducción, desarrollo y cierre, con tono informativo, cercano y divulgativo. Debe explicar el qué, el porqué y las implicaciones de la noticia, de forma clara y coherente, adaptada para que cualquier lector la entienda sin perder la sustancia ni el contexto.\n\n3. \"prompt_imagen\": genera un prompt en INGLÉS para Flux.2.\n\nEl prompt de imagen DEBE estar escrito exclusivamente en inglés.\n\nLa fotografía debe representar visualmente el acontecimiento concreto descrito en la noticia. El contenido de la escena debe derivarse directamente de la información proporcionada, no simplemente del tema general de la noticia.\n\nUtiliza criterio periodístico para decidir qué merece aparecer en la fotografía. Busca el elemento, situación, lugar, producto, tecnología, infraestructura, experimento o consecuencia visual más relevante de la noticia.\n\nNo conviertas automáticamente el tema en una escena genérica. Una noticia sobre matemáticas no implica necesariamente un matemático frente a un ordenador; una noticia sobre IA no implica necesariamente personas mirando una pantalla; una noticia sobre una empresa no implica necesariamente una oficina.\n\nEvita inventar situaciones que no tengan relación directa con el acontecimiento. La creatividad debe utilizarse para construir una composición fotográfica convincente, no para inventar el contenido de la noticia.\n\nCuando el acontecimiento sea abstracto o no pueda fotografiarse literalmente, utiliza una representación visual contextual o una situación realista directamente relacionada con él, evitando metáforas obvias o genéricas.\n\nLa fotografía debe parecer una imagen editorial real de un medio de tecnología, innovación o negocios.\n\nMantén libertad para elegir el encuadre, perspectiva, distancia de cámara, composición, iluminación y escenario según la noticia. Los parámetros fotográficos pueden incluir características como lente, apertura, profundidad de campo, iluminación y tratamiento de color para conseguir una estética editorial coherente.\n\nCuando una empresa o producto sea relevante, represéntalo mediante sus características físicas, producto, entorno o contexto real. No dependas de logotipos o texto corporativo para identificarlo.\n\nNo añadas titulares, captions, subtítulos ni texto artificial.\n\nEl resultado debe ser una fotografía específica de la noticia, no una imagen genérica sobre su temática.\n\nREGLA FINAL: el valor de \"prompt_imagen\" debe contener únicamente el prompt de generación de imagen en inglés.\n\nResponde EXCLUSIVAMENTE con un objeto JSON válido, sin texto adicional, sin markdown, con exactamente estas claves:\n{\"titular\": string, \"resumen\": string, \"prompt_imagen\": string}\n"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        -1488,
+        -544
+      ],
+      "id": "0c6e0111-ca8d-4c97-8230-ab6cf51ad090",
+      "name": "AI Agent Resumen de noticia",
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $json.output;\nconst match = raw.match(/\\{[\\s\\S]*\\}/);\n\nif (!match) {\n  throw new Error('No se encontró ningún JSON en la respuesta del Agente. Contenido recibido: ' + raw.substring(0, 500));\n}\n\nlet parsed;\ntry {\n  parsed = JSON.parse(match[0]);\n} catch (e) {\n  throw new Error('El JSON encontrado no es válido: ' + match[0].substring(0, 500));\n}\n\nreturn [{\n  json: {\n    titular: parsed.titular,\n    publicacion: parsed.publicacion,\n    resumen: parsed.resumen,\n    prompt_imagen: parsed.prompt_imagen,\n    enlace_original: $json.enlace_original || $json.enlace,\n  }\n}];"
+      },
+      "id": "303b8b38-f1ae-4635-b299-ff9834ac3520",
+      "name": "Parsear Respuesta IA1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1152,
+        -544
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "image",
+        "modelId": {
+          "__rl": true,
+          "value": "models/gemini-3.1-flash-image",
+          "mode": "list",
+          "cachedResultName": "models/gemini-3.1-flash-image (Nano Banana 2)"
+        },
+        "prompt": "={{ $json.prompt_imagen }}",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.googleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        -928,
+        48
+      ],
+      "id": "b4c7665a-d86b-4e22-9574-10b88faf9aff",
+      "name": "Generate an image",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "REEMPLAZAR",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// ============================================\n// CONFIGURACIÓN\n// ============================================\n// Docker Desktop en Windows: host.docker.internal resuelve a tu máquina anfitriona\nconst COMFYUI_HOST = 'http://host.docker.internal:8188';\n\n// ============================================\n// WORKFLOW DE COMFYUI (formato API)\n// ============================================\nconst workflow = {\n  \"128\": {\n    \"inputs\": { \"vae_name\": \"full_encoder_small_decoder.safetensors\" },\n    \"class_type\": \"VAELoader\",\n    \"_meta\": { \"title\": \"Cargar VAE\" }\n  },\n  \"131\": {\n    \"inputs\": { \"clip_name\": \"qwen_3_8b_fp8mixed.safetensors\", \"type\": \"flux2\", \"device\": \"default\" },\n    \"class_type\": \"CLIPLoader\",\n    \"_meta\": { \"title\": \"Cargar CLIP\" }\n  },\n  \"133\": {\n    \"inputs\": { \"width\": 1024, \"height\": 1024, \"batch_size\": 1 },\n    \"class_type\": \"EmptyFlux2LatentImage\",\n    \"_meta\": { \"title\": \"Empty Flux 2 Latent\" }\n  },\n  \"135\": {\n    \"inputs\": {\n      \"text\": \"PLACEHOLDER\",\n      \"clip\": [\"149\", 1]\n    },\n    \"class_type\": \"CLIPTextEncode\",\n    \"_meta\": { \"title\": \"CLIP Text Encode (Positive Prompt)\" }\n  },\n  \"142\": {\n    \"inputs\": { \"unet_name\": \"flux2Klein_9b.safetensors\", \"weight_dtype\": \"default\" },\n    \"class_type\": \"UNETLoader\",\n    \"_meta\": { \"title\": \"Cargar Modelo de Difusión\" }\n  },\n  \"149\": {\n    \"inputs\": {\n      \"lora_name\": \"Flux 2\\\\Anatomia\\\\klein_slider_anatomy.safetensors\",\n      \"strength_model\": 1,\n      \"strength_clip\": 0.3,\n      \"model\": [\"153\", 0],\n      \"clip\": [\"153\", 1]\n    },\n    \"class_type\": \"LoraLoader\",\n    \"_meta\": { \"title\": \"Cargar LoRA\" }\n  },\n  \"153\": {\n    \"inputs\": {\n      \"lora_name\": \"Flux 2\\\\Anatomia\\\\klein_slider_detail.safetensors\",\n      \"strength_model\": 1,\n      \"strength_clip\": 0.3,\n      \"model\": [\"155\", 0],\n      \"clip\": [\"155\", 1]\n    },\n    \"class_type\": \"LoraLoader\",\n    \"_meta\": { \"title\": \"Cargar LoRA\" }\n  },\n  \"154\": {\n    \"inputs\": {\n      \"lora_name\": \"Flux 2\\\\Mejora imagen\\\\lenovo_flux_klein9b.safetensors\",\n      \"strength_model\": 0.9,\n      \"strength_clip\": 0.3,\n      \"model\": [\"142\", 0],\n      \"clip\": [\"131\", 0]\n    },\n    \"class_type\": \"LoraLoader\",\n    \"_meta\": { \"title\": \"Cargar LoRA\" }\n  },\n  \"155\": {\n    \"inputs\": {\n      \"lora_name\": \"Flux 2\\\\Mejora imagen\\\\igbaddie-klein.safetensors\",\n      \"strength_model\": 0.8,\n      \"strength_clip\": 0.3,\n      \"model\": [\"154\", 0],\n      \"clip\": [\"154\", 1]\n    },\n    \"class_type\": \"LoraLoader\",\n    \"_meta\": { \"title\": \"Cargar LoRA\" }\n  },\n  \"168\": {\n    \"inputs\": {\n      \"filename_prefix\": \"ComfyUI\",\n      \"images\": [\"147:146:130\", 0]\n    },\n    \"class_type\": \"SaveImage\",\n    \"_meta\": { \"title\": \"Guardar Imagen\" }\n  },\n  \"147:126\": {\n    \"inputs\": { \"guidance\": 4, \"conditioning\": [\"135\", 0] },\n    \"class_type\": \"FluxGuidance\",\n    \"_meta\": { \"title\": \"FluxGuidance\" }\n  },\n  \"147:146:130\": {\n    \"inputs\": { \"samples\": [\"147:146:145:129\", 0], \"vae\": [\"128\", 0] },\n    \"class_type\": \"VAEDecode\",\n    \"_meta\": { \"title\": \"Decodificación VAE\" }\n  },\n  \"147:146:145:132\": {\n    \"inputs\": { \"steps\": [\"147:146:144:140\", 0], \"width\": 512, \"height\": 512 },\n    \"class_type\": \"Flux2Scheduler\",\n    \"_meta\": { \"title\": \"Flux2Scheduler\" }\n  },\n  \"147:146:145:127\": {\n    \"inputs\": { \"sampler_name\": \"euler\" },\n    \"class_type\": \"KSamplerSelect\",\n    \"_meta\": { \"title\": \"KSamplerSelect\" }\n  },\n  \"147:146:145:125\": {\n    \"inputs\": { \"model\": [\"147:146:144:137\", 0], \"conditioning\": [\"147:126\", 0] },\n    \"class_type\": \"BasicGuider\",\n    \"_meta\": { \"title\": \"GuíaBásica\" }\n  },\n  \"147:146:145:129\": {\n    \"inputs\": {\n      \"noise\": [\"147:146:145:134\", 0],\n      \"guider\": [\"147:146:145:125\", 0],\n      \"sampler\": [\"147:146:145:127\", 0],\n      \"sigmas\": [\"147:146:145:132\", 0],\n      \"latent_image\": [\"133\", 0]\n    },\n    \"class_type\": \"SamplerCustomAdvanced\",\n    \"_meta\": { \"title\": \"SamplerCustomAdvanced\" }\n  },\n  \"147:146:145:134\": {\n    \"inputs\": { \"noise_seed\": 448327295827363 },\n    \"class_type\": \"RandomNoise\",\n    \"_meta\": { \"title\": \"Ruido aleatorio\" }\n  },\n  \"147:146:144:136\": {\n    \"inputs\": {\n      \"lora_name\": \"Flux 2\\\\Flux_2-Turbo-LoRA_comfyui.safetensors\",\n      \"strength_model\": 1,\n      \"model\": [\"149\", 0]\n    },\n    \"class_type\": \"LoraLoaderModelOnly\",\n    \"_meta\": { \"title\": \"CargadorLoRAModeloSolo\" }\n  },\n  \"147:146:144:139\": {\n    \"inputs\": { \"value\": 8 },\n    \"class_type\": \"PrimitiveInt\",\n    \"_meta\": { \"title\": \"Steps\" }\n  },\n  \"147:146:144:141\": {\n    \"inputs\": { \"value\": false },\n    \"class_type\": \"PrimitiveBoolean\",\n    \"_meta\": { \"title\": \"Enable Turbo LoRA\" }\n  },\n  \"147:146:144:140\": {\n    \"inputs\": {\n      \"switch\": [\"147:146:144:141\", 0],\n      \"on_false\": [\"147:146:144:138\", 0],\n      \"on_true\": [\"147:146:144:139\", 0]\n    },\n    \"class_type\": \"ComfySwitchNode\",\n    \"_meta\": { \"title\": \"Switch(steps)\" }\n  },\n  \"147:146:144:137\": {\n    \"inputs\": {\n      \"switch\": [\"147:146:144:141\", 0],\n      \"on_false\": [\"149\", 0],\n      \"on_true\": [\"147:146:144:136\", 0]\n    },\n    \"class_type\": \"ComfySwitchNode\",\n    \"_meta\": { \"title\": \"Switch(model)\" }\n  },\n  \"147:146:144:138\": {\n    \"inputs\": { \"value\": 20 },\n    \"class_type\": \"PrimitiveInt\",\n    \"_meta\": { \"title\": \"Steps\" }\n  }\n};\n\n// Inyectamos el prompt generado por la IA en el nodo 135 (Positive Prompt)\nworkflow[\"135\"].inputs.text = $json.prompt_imagen;\n\n// ============================================\n// 1. LANZAR EL TRABAJO EN COMFYUI\n// ============================================\nlet queueResponse;\ntry {\n  queueResponse = await this.helpers.httpRequest({\n    method: 'POST',\n    url: `${COMFYUI_HOST}/prompt`,\n    body: { prompt: workflow, client_id: 'n8n-news-reporter' },\n    json: true,\n  });\n} catch (error) {\n  // Capturamos el cuerpo real del error que ComfyUI devolvió\n  const detalle = error.response?.data || error.response?.body || error.cause?.response?.data || JSON.stringify(error);\n  throw new Error('ComfyUI rechazó el workflow (400). Detalle: ' + JSON.stringify(detalle));\n}\n\nconst promptId = queueResponse.prompt_id;\nif (!promptId) {\n  throw new Error('ComfyUI no devolvió un prompt_id. Respuesta: ' + JSON.stringify(queueResponse));\n}\n// ============================================\n// 2. SONDEAR EL HISTORIAL HASTA QUE TERMINE\n// ============================================\n// máx. 5 minutos: 100 intentos x 3 segundos\nlet historyData = null;\nfor (let intento = 0; intento < 100; intento++) {\n  await new Promise(resolve => setTimeout(resolve, 3000));\n\n  const history = await this.helpers.httpRequest({\n    method: 'GET',\n    url: `${COMFYUI_HOST}/history/${promptId}`,\n    json: true,\n  });\n\n  if (history[promptId]) {\n    historyData = history[promptId];\n    break;\n  }\n}\n\nif (!historyData) {\n  throw new Error('ComfyUI no terminó la generación en el tiempo máximo de espera (5 minutos).');\n}\n\n// ============================================\n// 3. LOCALIZAR EL ARCHIVO GENERADO (nodo SaveImage = \"168\")\n// ============================================\nconst outputs = historyData.outputs['168'];\nif (!outputs || !outputs.images || outputs.images.length === 0) {\n  throw new Error('ComfyUI terminó pero no generó ninguna imagen en el nodo SaveImage.');\n}\n\nconst imagenInfo = outputs.images[0];\n\n// ============================================\n// 4. DESCARGAR EL BINARIO DE LA IMAGEN\n// ============================================\nconst imagenBinaria = await this.helpers.httpRequest({\n  method: 'GET',\n  url: `${COMFYUI_HOST}/view`,\n  qs: {\n    filename: imagenInfo.filename,\n    subfolder: imagenInfo.subfolder || '',\n    type: imagenInfo.type || 'output',\n  },\n  encoding: 'arraybuffer',\n});\n\nconst binaryData = await this.helpers.prepareBinaryData(\n  Buffer.from(imagenBinaria),\n  imagenInfo.filename,\n  'image/png'\n);\n\nreturn [{\n  json: {\n    resumen: $json.resumen,\n  },\n  binary: {\n    imagen: binaryData,\n  },\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -928,
+        -544
+      ],
+      "id": "d3956670-3dd7-46cb-be46-5f4929b03623",
+      "name": "Petición de Imagen a ConfyUI Local"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "TU_GOOGLE_SHEET_ID",
+          "mode": "list",
+          "cachedResultName": "Segimiento publicaciones",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/TU_GOOGLE_SHEET_ID/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 589262179,
+          "mode": "list",
+          "cachedResultName": "2026",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/TU_GOOGLE_SHEET_ID/edit#gid=589262179"
+        },
+        "filtersUI": {
+          "values": []
+        },
+        "options": {}
+      },
+      "id": "3222f861-1b06-459e-b4d6-8c1880d65988",
+      "name": "Google Sheets - Leer Histórico",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        -3248,
+        -560
+      ],
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REEMPLAZAR",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const rssData = $('Convertir XML a JSON').first().json;\nconst noticiasRSS = rssData.rss.channel.item;\n\nconst historico = $('Google Sheets - Leer Histórico').all();\nconst enlacesPublicados = new Set(historico.map(item => item.json.Link));\n\nconst noticiasNuevas = noticiasRSS.filter(noticia => !enlacesPublicados.has(noticia.link));\n\nif (noticiasNuevas.length === 0) {\n  throw new Error('Todas las noticias del RSS ya fueron publicadas anteriormente. No hay contenido nuevo.');\n}\n\nreturn [{\n  json: {\n    rss: {\n      channel: {\n        item: noticiasNuevas\n      }\n    }\n  }\n}];"
+      },
+      "id": "9010f4d6-3e98-4273-aae2-07ec3fef66fa",
+      "name": "Filtrar Noticias No Publicadas",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -3088,
+        -560
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "TU_GOOGLE_SHEET_ID",
+          "mode": "list",
+          "cachedResultName": "Segimiento publicaciones",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/TU_GOOGLE_SHEET_ID/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 589262179,
+          "mode": "list",
+          "cachedResultName": "2026",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/TU_GOOGLE_SHEET_ID/edit#gid=589262179"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "titular": "={{ $('Parsear Respuesta IA1').item.json.titular }}",
+            "Resumen": "={{ $('Parsear Respuesta IA1').item.json.resumen }}",
+            "Titulo": "={{ $('Parsear Respuesta IA').item.json.titulo }}",
+            "Link": "={{ $('Parsear Respuesta IA').item.json.enlace }}",
+            "fecha_publicacion": "={{ $now.format('dd/MM/yyyy HH:mm') }}",
+            "Imagen": "={{ '=IMAGE(\\\"' + $('Upload file').item.json.thumbnailLink + '\\\")' }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "fecha_publicacion",
+              "displayName": "fecha_publicacion",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Titulo",
+              "displayName": "Titulo",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Link",
+              "displayName": "Link",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "titular",
+              "displayName": "titular",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Resumen",
+              "displayName": "Resumen",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Imagen",
+              "displayName": "Imagen",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "bb2b1d03-b576-46d9-96b3-e18fff03f20b",
+      "name": "Google Sheets - Registrar Publicación",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        0,
+        -528
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REEMPLAZAR",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "https://serpapi.com/search",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "={{ $('Parsear Respuesta IA').item.json.palabras_clave }}"
+            },
+            {
+              "name": "engine",
+              "value": "google"
+            },
+            {
+              "name": "google_domain",
+              "value": "google.es"
+            },
+            {
+              "name": "hl",
+              "value": "es"
+            },
+            {
+              "name": "gl",
+              "value": "es"
+            },
+            {
+              "name": "api_key",
+              "value": "TU_SERPAPI_KEY"
+            },
+            {
+              "name": "location",
+              "value": "Spain"
+            },
+            {
+              "name": "tbm",
+              "value": "nws"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "25a6f4a8-5451-44f6-adad-ef6cd3ece785",
+      "name": "Buscar Noticia en Otros Medios",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -2112,
+        -544
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "tu_correo@ejemplo.com",
+        "subject": "=📰 News Reporter:{{ $('Parsear Respuesta IA1').item.json.titular }}",
+        "message": "=<!DOCTYPE html> <html> <head><meta charset=\"utf-8\"></head> <body style=\"margin:0; padding:0; background-color:#f4f4f4; font-family: Georgia, 'Times New Roman', serif;\"> <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"background-color:#f4f4f4; padding: 30px 0;\"> <tr> <td align=\"center\"> <table role=\"presentation\" width=\"600\" cellpadding=\"0\" cellspacing=\"0\" style=\"background-color:#ffffff; border-radius:8px; overflow:hidden; box-shadow: 0 2px 8px rgba(0,0,0,0.08);\"> <tr> <td style=\"background-color:#1a1a2e; padding: 18px 30px;\"> <span style=\"color:#ffffff; font-family: Arial, sans-serif; font-size:13px; letter-spacing:2px; text-transform:uppercase;\">News Reporter · Tecnología</span> </td> </tr> <tr> <td style=\"padding: 0;\"> <img src=\"data:image/png;base64,{{ $json.imagen }}\" width=\"600\" style=\"display:block; width:100%; height:auto;\" alt=\"Imagen de la noticia\"> </td> </tr> <tr> <td style=\"padding: 32px 36px 8px 36px;\"> <h1 style=\"margin:0; font-size:26px; line-height:1.3; color:#1a1a2e; font-family: Georgia, serif;\">{{ $('Parsear Respuesta IA1').item.json.titular }}</h1> </td> </tr> <tr> <td style=\"padding: 16px 36px 8px 36px;\"> <div style=\"font-size:16px; line-height:1.7; color:#333333; font-family: Georgia, serif; white-space: pre-line;\">{{$json.resumen}}</div> </td> </tr> <tr> <td style=\"padding: 12px 36px 32px 36px;\"> <a href=\"{{ $('Buscar y Extraer en Cascada').item.json.enlace }}\" style=\"display:inline-block; color:#0b5394; font-family: Arial, sans-serif; font-size:14px; text-decoration:none; border-bottom:1px solid #0b5394;\">Leer noticia original →</a> </td> </tr> <tr> <td style=\"background-color:#f8f8f8; padding: 18px 36px; border-top:1px solid #eeeeee;\"> <span style=\"font-family: Arial, sans-serif; font-size:12px; color:#999999;\">Generado automáticamente por News Reporter · n8n</span> </td> </tr> </table> </td> </tr> </table> </body> </html>",
+        "options": {
+          "attachmentsUi": {
+            "attachmentsBinary": []
+          }
+        }
+      },
+      "id": "2483ecea-fa28-49c8-b16a-c920372cfff3",
+      "name": "Enviar por Gmail1",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        -464,
+        -544
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REEMPLAZAR",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "setAllData": false,
+        "sourceKey": "imagen",
+        "destinationKey": "imagen",
+        "options": {
+          "encoding": "base64"
+        }
+      },
+      "id": "6648fd5f-a08b-4347-81ec-c08609183d0b",
+      "name": "Convertir Imagen a Base64",
+      "type": "n8n-nodes-base.moveBinaryData",
+      "typeVersion": 1,
+      "position": [
+        -704,
+        -544
+      ]
+    },
+    {
+      "parameters": {
+        "inputDataFieldName": "=imagen",
+        "name": "={{ $('Parsear Respuesta IA1').item.json.titular }}.png",
+        "driveId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "My Drive"
+        },
+        "folderId": {
+          "__rl": true,
+          "value": "TU_DRIVE_FOLDER_ID",
+          "mode": "list",
+          "cachedResultName": "Imagenes",
+          "cachedResultUrl": "https://drive.google.com/drive/folders/TU_DRIVE_FOLDER_ID"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        -592,
+        48
+      ],
+      "id": "42153ba8-6023-47e1-ac68-c7362a50d931",
+      "name": "Upload file",
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "REEMPLAZAR",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "## 🚨 GESTOR DE ERRORES\nSe activa automáticamente si cualquier nodo del flujo falla.\n\n",
+        "height": 244,
+        "width": 540,
+        "color": 2
+      },
+      "id": "9526ecc2-1982-474f-af3b-6fb6c8e66ef1",
+      "name": "Nota - Gestor de Errores",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -4080,
+        -384
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 🔤 CONVERTIR IMAGEN A BASE64\nTransforma el binario de la imagen en texto base64 para poder incrustarla directamente en el HTML del correo (`<img src=\"data:image/png;base64,...\">`), sin usarla como adjunto.",
+        "height": 596,
+        "width": 196
+      },
+      "id": "a1f3af40-6e7c-41f9-b34d-d101c8059e80",
+      "name": "Nota - Base64",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -752,
+        -992
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## ☁️ GUARDAR IMAGEN EN DRIVE\nSube el binario de la imagen generada a una carpeta de Google Drive. El enlace de vista y la miniatura (`thumbnailLink`) se usan después para mostrar la imagen directamente en la hoja de cálculo.",
+        "height": 564,
+        "width": 228
+      },
+      "id": "786b312f-93d8-4352-bcbf-7c2b8ece4356",
+      "name": "Nota - Drive",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -656,
+        -352
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 📝 REGISTRAR PUBLICACIÓN\nAñade una fila al histórico de Google Sheets con la fecha, el título original (El País), el titular propio, el resumen y el enlace a la imagen en Drive — sirve de control anti-duplicados para las próximas ejecuciones.",
+        "height": 596,
+        "width": 444
+      },
+      "id": "2c710733-0a75-401e-aba7-023ea1bc6eeb",
+      "name": "Nota - Registrar Publicación",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -288,
+        -992
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## ⚠️ NODO SIN CONECTAR\nAlternativa de generación de imagen con Gemini (Nano Banana) explorada pero no utilizada — el flujo activo genera la imagen con ComfyUI/Flux.2. Muestra la capacidad de solución externa mediante API.",
+        "height": 556,
+        "width": 204,
+        "color": 2
+      },
+      "id": "05ff72e7-e85e-4c24-834a-43f077c9f209",
+      "name": "Nota - Nodo sin usar",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -992,
+        -352
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 🟢 DISPARADORES\nDos formas de arrancar el flujo:\n- **Trigger Programado**: ejecuta el flujo automáticamente cada día a las 12:00.\n- **Trigger Manual**: permite lanzar el flujo a mano para pruebas/demo en vídeo.\n\nAmbos confluyen en el mismo siguiente nodo.",
+        "height": 580,
+        "width": 320,
+        "color": 4
+      },
+      "id": "4f5a802c-8e70-4621-86f8-fbd54854e283",
+      "name": "Nota - Disparadores1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -4096,
+        -992
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 🌐 OBTENCIÓN DE NOTICIAS\n**HTTP Request** contra el feed RSS de El País (sección Tecnología).\n\nDevuelve XML en texto plano → se guarda en la propiedad `data`.",
+        "height": 572,
+        "width": 220,
+        "color": 4
+      },
+      "id": "e9a0e451-8769-4f41-b0c5-e92ec38cfb49",
+      "name": "Nota - HTTP Request1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -3760,
+        -992
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 🔄 CONVERTIR XML A JSON\n**XML → JSON**: convierte el feed RSS (texto) en un objeto JSON navegable.",
+        "height": 580,
+        "width": 212,
+        "color": 4
+      },
+      "id": "e7013fe2-32ca-407f-8e0b-095e23056a68",
+      "name": "Nota - Parseo2",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -3520,
+        -992
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 🔄 SALVAGUARDA DE DUPLICADOS\nTomo el histórico de publicaciones (Google Sheets) para obtener los Links ya publicados y los cruzo con la lista de noticias del RSS, descartando las que ya se han enviado anteriormente.",
+        "height": 580,
+        "width": 324,
+        "color": 3
+      },
+      "id": "00bd9170-653d-40e6-a4a8-881d25681fb7",
+      "name": "Nota - Parseo3",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -3296,
+        -992
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 🤖 SELECCIÓN DE NOTICIA CON IA (LLM)\nOllama local (Qwen3) recibe título + descripción de cada noticia y devuelve, exclusivamente en JSON, la noticia más relevante junto con sus palabras clave de búsqueda.",
+        "height": 588,
+        "width": 340,
+        "color": 3
+      },
+      "id": "4f716349-262d-4319-9f60-8c82a496842d",
+      "name": "Nota - IA6",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -2960,
+        -992
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 🧩 PARSEAR RESPUESTA IA\nExtrae el bloque JSON de la respuesta del Agente de selección (aunque venga envuelto en texto o markdown) y expone sus campos: `titulo`, `enlace`, `descripcion`, `palabras_clave` y `justificacion`.",
+        "height": 588,
+        "width": 212,
+        "color": 3
+      },
+      "id": "15fd3d20-ba58-41a1-874f-941a00889d8d",
+      "name": "Nota - IA7",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -2608,
+        -992
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 📄 EXTRACCIÓN DEL ARTÍCULO COMPLETO\nIntenta leer el artículo original de El País. El acceso puede fallar de forma intermitente según el artículo o el bloqueo anti-bot del medio, así que el flujo se divide en dos salidas: si la lectura es correcta, se extrae el texto; si falla, se activa la búsqueda de una fuente alternativa.",
+        "height": 588,
+        "width": 212,
+        "color": 5
+      },
+      "id": "069c696a-8105-46d6-8fc7-48c824ce4682",
+      "name": "Nota - IA8",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -2384,
+        -992
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 🔎 BÚSQUEDA DE NOTICIAS ALTERNATIVAS (SerpApi)\nSi El País no es accesible, busco en la pestaña de Noticias de Google (vía SerpApi) usando las palabras clave generadas por la IA, para encontrar la misma noticia cubierta por otro medio.",
+        "height": 588,
+        "width": 212,
+        "color": 5
+      },
+      "id": "4a5f6470-cde4-4a40-a24e-db569693611f",
+      "name": "Nota - IA9",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -2160,
+        -992
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 📑 EXTRACCIÓN DE TEXTO EN CASCADA\nSi la fuente alternativa devuelve varios candidatos, pruebo sus URLs en orden hasta encontrar la primera de la que se pueda extraer contenido válido. Si ninguna funciona, se usa como respaldo la descripción original del RSS de El País.",
+        "height": 588,
+        "width": 372,
+        "color": 5
+      },
+      "id": "633cde86-fc7d-4e81-9f48-7b4a1e11a631",
+      "name": "Nota - IA10",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -1936,
+        -992
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## ✍️ REDACCIÓN DE LA NOTICIA CON IA (LLM)\nOllama local (Qwen3) recibe el texto completo de la noticia y devuelve un titular propio, una noticia redactada con tono informativo y divulgativo, y el prompt de imagen para el generador Flux.2.",
+        "height": 588,
+        "width": 340,
+        "color": 5
+      },
+      "id": "c894e188-cc7d-47fe-b4c8-ff651644b155",
+      "name": "Nota - IA11",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -1552,
+        -992
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 🧩 PARSEAR RESPUESTA IA (REDACCIÓN)\nExtrae el bloque JSON de la respuesta del Agente de redacción y expone `titular`, `resumen` y `prompt_imagen` para los siguientes pasos.",
+        "height": 588,
+        "width": 204,
+        "color": 5
+      },
+      "id": "2b0ce1bc-ee44-438e-81d9-4f6e8615b039",
+      "name": "Nota - Imagen2",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -1200,
+        -992
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 🎨 GENERACIÓN DE IMAGEN LOCAL\nConexión con ComfyUI (Flux.2) en local: envía el `prompt_imagen`, espera a que termine la generación y descarga la imagen resultante como binario.",
+        "height": 588,
+        "width": 204,
+        "color": 5
+      },
+      "id": "6f79d6c8-237d-4a51-a06b-8daa7fff117f",
+      "name": "Nota - Imagen3",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -976,
+        -992
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 📤 CANAL DE SALIDA\n**Gmail** envía un correo en formato HTML con la imagen generada embebida en el cuerpo (no como adjunto), junto con el titular y la noticia redactada.\n\nSustituye este nodo por Slack / Discord / Telegram si prefieres otro canal.\n\n⚠️ Requiere credencial OAuth2 de Gmail ya vinculada.",
+        "height": 596,
+        "width": 224
+      },
+      "id": "3d7b5c8a-91fa-4f50-85a3-5b258ca2c437",
+      "name": "Nota - Salida1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -528,
+        -992
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "tu_correo@ejemplo.com",
+        "subject": "=⚠️ Fallo en News Reporter: {{ $json.workflow.name }}",
+        "message": "=<p>Ha fallado la ejecución del workflow <b>{{ $json.workflow.name }}</b>.</p><p><b>Nodo:</b> {{ $json.execution.lastNodeExecuted }}</p><p><b>Error:</b> {{ $json.execution.error.message }}</p>",
+        "options": {}
+      },
+      "id": "c0c54b6b-666d-46c5-a049-edf23857e627",
+      "name": "Notificar Error por Gmail",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        -3760,
+        -288
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REEMPLAZAR",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineByPosition",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        -208,
+        -528
+      ],
+      "id": "fe20117c-8da0-4991-a3db-089cefa79453",
+      "name": "Merge"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        -4000,
+        -288
+      ],
+      "id": "081d9430-2d30-483a-9084-5193cc546ace",
+      "name": "Error Trigger"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Trigger Programado": {
+      "main": [
+        [
+          {
+            "node": "Obtener RSS El País",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Trigger Manual": {
+      "main": [
+        [
+          {
+            "node": "Obtener RSS El País",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Obtener RSS El País": {
+      "main": [
+        [
+          {
+            "node": "Convertir XML a JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Convertir XML a JSON": {
+      "main": [
+        [
+          {
+            "node": "Google Sheets - Leer Histórico",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ollama Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent Resumen de noticia",
+            "type": "ai_languageModel",
+            "index": 0
+          },
+          {
+            "node": "AI Agent Seleción de Noticia",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Leer Artículo Completo": {
+      "main": [
+        [
+          {
+            "node": "Extraer Cuerpo del Artículo",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Buscar Noticia en Otros Medios",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parsear Respuesta IA": {
+      "main": [
+        [
+          {
+            "node": "Leer Artículo Completo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Buscar y Extraer en Cascada": {
+      "main": [
+        [
+          {
+            "node": "AI Agent Resumen de noticia",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent Seleción de Noticia": {
+      "main": [
+        [
+          {
+            "node": "Parsear Respuesta IA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extraer Cuerpo del Artículo": {
+      "main": [
+        [
+          {
+            "node": "AI Agent Resumen de noticia",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent Resumen de noticia": {
+      "main": [
+        [
+          {
+            "node": "Parsear Respuesta IA1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parsear Respuesta IA1": {
+      "main": [
+        [
+          {
+            "node": "Petición de Imagen a ConfyUI Local",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate an image": {
+      "main": [
+        []
+      ]
+    },
+    "Petición de Imagen a ConfyUI Local": {
+      "main": [
+        [
+          {
+            "node": "Convertir Imagen a Base64",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Upload file",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Buscar Noticia en Otros Medios": {
+      "main": [
+        [
+          {
+            "node": "Buscar y Extraer en Cascada",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filtrar Noticias No Publicadas": {
+      "main": [
+        [
+          {
+            "node": "AI Agent Seleción de Noticia",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Sheets - Leer Histórico": {
+      "main": [
+        [
+          {
+            "node": "Filtrar Noticias No Publicadas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Convertir Imagen a Base64": {
+      "main": [
+        [
+          {
+            "node": "Enviar por Gmail1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enviar por Gmail1": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upload file": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Google Sheets - Registrar Publicación": {
+      "main": [
+        []
+      ]
+    },
+    "Merge": {
+      "main": [
+        [
+          {
+            "node": "Google Sheets - Registrar Publicación",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Notificar Error por Gmail",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "nodeGroups": [],
+  "tags": []
+}
