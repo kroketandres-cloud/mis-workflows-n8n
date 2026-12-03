@@ -155,7 +155,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "http://matrix-agents:8080/reply",
+        "url": "http://TU_PUENTE_MATRIX/reply",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
@@ -182,7 +182,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "http://matrix-agents:8080/reply",
+        "url": "http://TU_PUENTE_MATRIX/reply",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
