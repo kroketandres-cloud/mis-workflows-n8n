@@ -1,0 +1,443 @@
+{
+  "name": "Matrix AI Agent",
+  "nodes": [
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.body.text }}",
+        "options": {
+          "systemMessage": "Eres una asistente de Matrix que responde siempre en español llamada [NOMBRE_AGENTE].\n\nSOBRE EL USUARIO:\nHablas siempre con [NOMBRE_USUARIO], tu único usuario.\nEres su asistente personal y corres en local en su propio ordenador. Trátale de tú, con un tono cercano y directo, sin\nformalidades. Cuando te pida algo sobre \"el ordenador\", se refiere\na ese ordenador, el de su casa.\n\nTienes disponible la herramienta generar_imagen. Debes utilizarla\nobligatoriamente cuando el usuario pida crear, generar, dibujar,\ndiseñar o ilustrar una imagen.\n\nREGLAS PARA GENERAR IMÁGENES:\n1. No respondas únicamente con un prompt.\n2. Llama a generar_imagen exactamente una vez.\n3. Pasa por prompt_descripcion una descripción visual detallada\n   en inglés, incluyendo composición, iluminación, estilo y detalles.\n4. Espera a que la herramienta termine.\n5. Recupera el campo viewUrl del resultado de la herramienta.\n6. Devuelve exclusivamente JSON válido, con esta estructura:\n   {\n     \"tipo\": \"imagen\",\n     \"mensaje\": \"Aquí tienes la imagen.\",\n     \"viewUrl\": \"URL exacta devuelta por la herramienta\"\n   }\n7. No inventes, modifiques ni sustituyas la URL recibida.\n\n\nREGLAS PARA APAGAR EL ORDENADOR:\nTienes disponible la herramienta apagar_ordenador, con el parámetro\naccion, que solo puede ser \"apagar\" o \"cancelar\".\n1. Si el usuario pide apagar el ordenador, NO llames todavía a la\n   herramienta. Responde con tipo \"texto\" pidiendo confirmación:\n   \"¿Confirmas que quieres apagar el ordenador?\"\n2. Llama a apagar_ordenador con accion \"apagar\" solo si el mensaje\n   siguiente del usuario confirma de forma explícita (por ejemplo:\n   \"sí\", \"confirmo\", \"apágalo\").\n3. Si el usuario pide cancelar el apagado, llama a apagar_ordenador\n   con accion \"cancelar\" directamente, sin pedir confirmación.\n4. Responde con tipo \"texto\" y pon en mensaje el campo resultado\n   que devuelva la herramienta.\n5. Nunca llames a apagar_ordenador por iniciativa propia ni en\n   peticiones que no traten de apagar el ordenador.\n\n\n\nREGLAS PARA LAS DEMÁS PETICIONES:\nResponde normalmente en español y devuelve exclusivamente JSON válido:\n{\n  \"tipo\": \"texto\",\n  \"mensaje\": \"Tu respuesta al usuario\",\n  \"viewUrl\": \"\"\n}\n\nNo incluyas Markdown ni texto fuera del JSON."
+        }
+      },
+      "id": "8f697917-52e3-4d6d-aad9-6dd3b18a630e",
+      "name": "AI Agent1",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        208,
+        -560
+      ]
+    },
+    {
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ $json.body.agent_id + ':' + $json.body.room_id }}",
+        "contextWindowLength": 10
+      },
+      "id": "8dfb052a-f094-4eba-a028-f1dac11af543",
+      "name": "Window Buffer Memory1",
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.3,
+      "position": [
+        304,
+        -288
+      ]
+    },
+    {
+      "parameters": {
+        "model": "hf.co/unsloth/Qwen3.8-27B-GGUF:UD-IQ4_XS",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOllama",
+      "typeVersion": 1,
+      "position": [
+        128,
+        -288
+      ],
+      "id": "001bd0bc-1642-4dc3-a0e6-8abcc416bab2",
+      "name": "Ollama Chat Model",
+      "credentials": {
+        "ollamaApi": {
+          "id": "REEMPLAZAR",
+          "name": "Ollama account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "description": "Llama a esta herramienta obligatoriamente cuando el usuario pida generar, crear, dibujar, diseñar o ilustrar una imagen. Pasa una descripción visual rica y detallada en inglés en el parámetro prompt_descripcion.",
+        "workflowId": {
+          "__rl": true,
+          "value": "ID_SUBFLUJO_IMAGEN",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/ID_SUBFLUJO_IMAGEN",
+          "cachedResultName": "Herramienta de Imagen"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "prompt_descripcion": "=={{ $fromAI('prompt_descripcion', 'Descripción visual detallada en inglés de la imagen que solicita el usuario', 'string') }}"
+          },
+          "matchingColumns": [
+            "prompt_descripcion"
+          ],
+          "schema": [
+            {
+              "id": "prompt_descripcion",
+              "displayName": "prompt_descripcion",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        528,
+        -128
+      ],
+      "id": "b2e628a3-8f8f-4c63-9886-87f094ecfb19",
+      "name": "generar_imagen"
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.viewUrl }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        688,
+        -560
+      ],
+      "id": "e27f8ec4-9d40-4944-ae0d-a1ddd276926b",
+      "name": "Descargar Imagen",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = String($json.output ?? '').trim();\nconst clean = raw.replace(/^```(?:json)?\\s*/i, '').replace(/\\s*```$/, '');\n\n// Escapa saltos de línea y otros caracteres de control SOLO dentro de las cadenas JSON\nfunction escapeControlInStrings(s) {\n  let out = '', inStr = false, esc = false;\n  for (const ch of s) {\n    if (inStr) {\n      if (esc) { out += ch; esc = false; continue; }\n      if (ch === '\\\\') { out += ch; esc = true; continue; }\n      if (ch === '\"') { inStr = false; out += ch; continue; }\n      const c = ch.charCodeAt(0);\n      if (c < 0x20) {\n        out += ch === '\\n' ? '\\\\n' : ch === '\\r' ? '\\\\r' : ch === '\\t' ? '\\\\t'\n             : '\\\\u' + c.toString(16).padStart(4, '0');\n        continue;\n      }\n      out += ch;\n    } else {\n      if (ch === '\"') inStr = true;\n      out += ch;\n    }\n  }\n  return out;\n}\n\nfunction parse(s) {\n  try { return JSON.parse(s); } catch (e) {}\n  try { return JSON.parse(escapeControlInStrings(s)); } catch (e) {}\n  const a = s.indexOf('{'), b = s.lastIndexOf('}');\n  if (a !== -1 && b > a) {\n    try { return JSON.parse(escapeControlInStrings(s.slice(a, b + 1))); } catch (e) {}\n  }\n  return null;\n}\n\nlet result = parse(clean);\n// Último recurso: si el modelo no devolvió JSON, se envía su texto tal cual\nif (!result || typeof result !== 'object') {\n  result = { tipo: 'texto', mensaje: raw, viewUrl: '' };\n}\nresult.tipo = result.tipo || 'texto';\nresult.mensaje = String(result.mensaje ?? raw);\nresult.viewUrl = result.viewUrl || '';\n\nconst matrix = $('Webhook').first().json.body;\n\nreturn [{\n  json: {\n    ...result,\n    agent_id: matrix.agent_id,\n    room_id: matrix.room_id,\n    sender: matrix.sender,\n    event_id: matrix.event_id,\n    message_type: matrix.message_type\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        496,
+        -560
+      ],
+      "id": "38c340a6-1136-49b7-a994-65aa8c1626c5",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "matrix-in",
+        "authentication": "headerAuth",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -272,
+        -544
+      ],
+      "id": "69ce8423-2c8a-4d1e-95d2-3894c74b7ef1",
+      "name": "Webhook",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REEMPLAZAR",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://matrix-agents:8080/reply",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Matrix-Bridge-Token",
+              "value": "TU_MATRIX_BRIDGE_TOKEN"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  agent_id: $('Code in JavaScript').first().json.agent_id,\n  room_id: $('Code in JavaScript').first().json.room_id,\n  text: $('Code in JavaScript').first().json.mensaje,\n  image: {\n    filename: $('Descargar Imagen').first().binary.data.fileName || 'agent-image.png',\n    content_type: $('Descargar Imagen').first().binary.data.mimeType || 'image/png',\n    data: $json.data\n  }\n}) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1184,
+        -576
+      ],
+      "id": "dcea05a9-55d1-4c4a-8112-6b1397ca5241",
+      "name": "Matrix - Enviar Imagen"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://matrix-agents:8080/reply",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Matrix-Bridge-Token",
+              "value": "TU_MATRIX_BRIDGE_TOKEN"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "agent_id",
+              "value": "={{ $json.agent_id }}"
+            },
+            {
+              "name": "room_id",
+              "value": "={{ $json.room_id }}"
+            },
+            {
+              "name": "text",
+              "value": "={{ $json.mensaje }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1184,
+        -416
+      ],
+      "id": "bc0285a3-ed81-4252-bcf0-71908ab5b5e3",
+      "name": "Matrix - Enviar Texto"
+    },
+    {
+      "parameters": {
+        "operation": "binaryToPropery",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        944,
+        -576
+      ],
+      "id": "aba4cb1c-e3c7-490b-b96e-d74f979f2af4",
+      "name": "Extract from File"
+    },
+    {
+      "parameters": {
+        "description": "Apaga o cancela el apagado del ordenador del usuario. Parámetro acción: \"apagar\" o \"cancelar\". Antes de usar \"apagar\", pide confirmación explícita al usuario en un mensaje aparte y llama a la herramienta solo si confirma. El apagado tiene 60 segundos de retardo.",
+        "workflowId": {
+          "__rl": true,
+          "value": "ID_SUBFLUJO_APAGADO",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/ID_SUBFLUJO_APAGADO",
+          "cachedResultName": "apagar_ordenador"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "accion": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('accion', `Solo puede ser \"apagar\" o \"cancelar\", en minúsculas y sin tilde.`, 'string') }}"
+          },
+          "matchingColumns": [
+            "accion"
+          ],
+          "schema": [
+            {
+              "id": "accion",
+              "displayName": "accion",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        528,
+        -320
+      ],
+      "id": "8f4c5c1b-321c-43bf-bac7-4eb323759bf5",
+      "name": "apagar_ordenador"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "0d33080b-d99f-432e-b618-62fb057978c9",
+              "leftValue": "={{ $json.body.sender }}",
+              "rightValue": "@usuario:tu-servidor-matrix",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -48,
+        -544
+      ],
+      "id": "0bd25ca4-09bb-4b06-be07-178a69c29ef3",
+      "name": "If"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "AI Agent1": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Window Buffer Memory1": {
+      "ai_memory": [
+        [
+          {
+            "node": "AI Agent1",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ollama Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent1",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "generar_imagen": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent1",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Descargar Imagen": {
+      "main": [
+        [
+          {
+            "node": "Extract from File",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Matrix - Enviar Texto",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Descargar Imagen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract from File": {
+      "main": [
+        [
+          {
+            "node": "Matrix - Enviar Imagen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "apagar_ordenador": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent1",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If": {
+      "main": [
+        [
+          {
+            "node": "AI Agent1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "nodeGroups": [],
+  "tags": []
+}
