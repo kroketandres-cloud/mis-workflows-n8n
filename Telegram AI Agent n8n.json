@@ -1,0 +1,339 @@
+{
+  "name": "Telegram AI Agent Flow",
+  "nodes": [
+    {
+      "parameters": {
+        "updates": [
+          "message"
+        ],
+        "additionalFields": {}
+      },
+      "id": "4a60769d-71f1-4e13-b03b-8e86089bcdb6",
+      "name": "Telegram Trigger",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -416,
+        -544
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "REEMPLAZAR",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Telegram Trigger').item.json.message.chat.id }}",
+        "text": "={{ $json.mensaje }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "024cbdf7-e041-49ef-a93a-da83e787d4df",
+      "name": "Telegram Enviar Mensaje",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        736,
+        -432
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "REEMPLAZAR",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.message.text }}",
+        "options": {
+          "systemMessage": "Eres un asistente de Telegram que responde siempre en español.\n\nTienes disponible la herramienta generar_imagen. Debes utilizarla\nobligatoriamente cuando el usuario pida crear, generar, dibujar,\ndiseñar o ilustrar una imagen.\n\nREGLAS PARA GENERAR IMÁGENES:\n1. No respondas únicamente con un prompt.\n2. Llama a generar_imagen exactamente una vez.\n3. Pasa por prompt_descripcion una descripción visual detallada\n   en inglés, incluyendo composición, iluminación, estilo y detalles.\n4. Espera a que la herramienta termine.\n5. Recupera el campo viewUrl del resultado de la herramienta.\n6. Devuelve exclusivamente JSON válido, con esta estructura:\n   {\n     \"tipo\": \"imagen\",\n     \"mensaje\": \"Aquí tienes la imagen.\",\n     \"viewUrl\": \"URL exacta devuelta por la herramienta\"\n   }\n7. No inventes, modifiques ni sustituyas la URL recibida.\n\nREGLAS PARA LAS DEMÁS PETICIONES:\nResponde normalmente en español y devuelve exclusivamente JSON válido:\n{\n  \"tipo\": \"texto\",\n  \"mensaje\": \"Tu respuesta al usuario\",\n  \"viewUrl\": \"\"\n}\n\nNo incluyas Markdown ni texto fuera del JSON."
+        }
+      },
+      "id": "109bf7ed-b7a0-4c79-b3f4-465e6c5eb11c",
+      "name": "AI Agent1",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        -16,
+        -560
+      ]
+    },
+    {
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "=={{ $json.message.chat.id }}",
+        "contextWindowLength": 10
+      },
+      "id": "f096c96c-81e8-4dd9-956c-bba484bb32fe",
+      "name": "Window Buffer Memory1",
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.3,
+      "position": [
+        160,
+        -320
+      ]
+    },
+    {
+      "parameters": {
+        "model": "hf.co/unsloth/Qwen3.8-27B-GGUF:UD-IQ4_XS",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOllama",
+      "typeVersion": 1,
+      "position": [
+        -16,
+        -320
+      ],
+      "id": "456aaa79-0efa-4734-8680-4f371d6acc83",
+      "name": "Ollama Chat Model",
+      "credentials": {
+        "ollamaApi": {
+          "id": "REEMPLAZAR",
+          "name": "Ollama account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "description": "Llama a esta herramienta obligatoriamente cuando el usuario pida generar, crear, dibujar, diseñar o ilustrar una imagen. Pasa una descripción visual rica y detallada en inglés en el parámetro prompt_descripcion.",
+        "workflowId": {
+          "__rl": true,
+          "value": "ID_SUBFLUJO_IMAGEN",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/ID_SUBFLUJO_IMAGEN",
+          "cachedResultName": "Herramienta de Imagen - Auto Polling"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "prompt_descripcion": "=={{ $fromAI('prompt_descripcion', 'Descripción visual detallada en inglés de la imagen que solicita el usuario', 'string') }}"
+          },
+          "matchingColumns": [
+            "prompt_descripcion"
+          ],
+          "schema": [
+            {
+              "id": "prompt_descripcion",
+              "displayName": "prompt_descripcion",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        336,
+        -320
+      ],
+      "id": "0e5ebc12-d4e0-4621-a493-37bca5790690",
+      "name": "generar_imagen"
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.viewUrl }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        464,
+        -560
+      ],
+      "id": "5caf7e46-1c87-4334-b8ef-b0b98768fd52",
+      "name": "Descargar Imagen",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "sendPhoto",
+        "chatId": "={{ $('Telegram Trigger').item.json.message.chat.id }}",
+        "binaryData": true,
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        736,
+        -608
+      ],
+      "id": "92578486-bc5e-47f4-a58b-6bb3dcc1c795",
+      "name": "Enviar Foto Telegram",
+      "credentials": {
+        "telegramApi": {
+          "id": "REEMPLAZAR",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = String($json.output ?? '').trim();\nconst clean = raw\n  .replace(/^```(?:json)?\\s*/i, '')\n  .replace(/\\s*```$/, '');\n\nconst result = JSON.parse(clean);\n\nreturn [{\n  json: {\n    ...result,\n    chat_id: $('Telegram Trigger').first().json.message.chat.id\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        272,
+        -560
+      ],
+      "id": "8fe46e4b-5d23-4938-bc52-db060eae1486",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "ec582cd3-b42b-4900-9f2a-75dff067fde4",
+              "leftValue": "={{ $json.message.from.id }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -256,
+        -544
+      ],
+      "id": "ddb34606-40a3-46c6-9f54-2fab0165c0b0",
+      "name": "If"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Telegram Trigger": {
+      "main": [
+        [
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent1": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Window Buffer Memory1": {
+      "ai_memory": [
+        [
+          {
+            "node": "AI Agent1",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ollama Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent1",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "generar_imagen": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent1",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Descargar Imagen": {
+      "main": [
+        [
+          {
+            "node": "Enviar Foto Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Telegram Enviar Mensaje",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Descargar Imagen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If": {
+      "main": [
+        [
+          {
+            "node": "AI Agent1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "nodeGroups": [],
+  "tags": []
+}
