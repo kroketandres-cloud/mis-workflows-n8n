@@ -1,0 +1,1281 @@
+{
+  "name": "Gmail → PDFs → Drive → IA → Ficha → Hoja Maestra",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "filters": {
+          "includeSpamTrash": false,
+          "readStatus": "unread",
+          "sender": "remitente@ejemplo.com"
+        }
+      },
+      "id": "466c819b-0424-455c-9562-2ebca15851b0",
+      "name": "Gmail - Nuevo correo",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -1584,
+        48
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REEMPLAZAR",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "messageId": "={{ $json.id }}",
+        "simple": false,
+        "options": {
+          "downloadAttachments": true
+        }
+      },
+      "id": "6925cd44-f4d1-46bf-8ce2-d8b2185952b1",
+      "name": "Gmail - Obtener correo",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        -1360,
+        176
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REEMPLAZAR",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\nconst salida = [];\n\nfor (const item of items) {\n  const binarios = item.binary || {};\n\n  for (const nombre of Object.keys(binarios)) {\n    salida.push({\n      json: {\n        nombreBinario: nombre,\n        fileName: binarios[nombre].fileName\n      },\n      binary: {\n        data: binarios[nombre]\n      }\n    });\n  }\n}\n\nreturn salida;"
+      },
+      "id": "5107852f-3a8c-4061-955a-891812fc2608",
+      "name": "Code - Extraer PDFs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1168,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "pdf",
+        "options": {}
+      },
+      "id": "62dfbfd6-292b-4956-b732-2c85d00925c0",
+      "name": "PDF - Extraer texto",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "position": [
+        -592,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\nconst original = $('Code - Extraer PDFs').all();\n\nfunction detectarTipo(fileName) {\n  if (/ANUNCIO/i.test(fileName)) return 'ANUNCIO DE LICITACIÓN';\n  if (/PPT/i.test(fileName)) return 'PLIEGO DE PRESCRIPCIONES TÉCNICAS (PPT)';\n  if (/PCAP/i.test(fileName)) return 'PLIEGO DE CLÁUSULAS ADMINISTRATIVAS PARTICULARES (PCAP)';\n  return 'DOCUMENTO SIN CLASIFICAR';\n}\n\nlet textoCompleto = '';\n\nitems.forEach((item, index) => {\n  const fileName = original[index]?.json?.fileName || '';\n  const tipo = detectarTipo(fileName);\n  const texto = item.json.text || item.json.data || '';\n\n  textoCompleto += `\\n\\n===== ${tipo} =====\\n\\n${texto}`;\n});\n\nreturn [{\n  json: {\n    texto_documentos: textoCompleto,\n    numero_documentos: items.length\n  }\n}];"
+      },
+      "id": "b63d8cbd-660d-4dc6-a4a0-010d260323de",
+      "name": "Code - Consolidar documentos",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -432,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.texto_documentos }}",
+        "options": {
+          "systemMessage": "Eres un analista experto en licitaciones públicas españolas (Ley 9/2017 LCSP). \nVas a recibir el texto consolidado de tres documentos de una misma licitación: \nANUNCIO DE LICITACIÓN, PLIEGO DE PRESCRIPCIONES TÉCNICAS (PPT) y PLIEGO DE \nCLÁUSULAS ADMINISTRATIVAS PARTICULARES (PCAP), separados por cabeceras \n\"=== TIPO (nombre archivo) ===\".\n\nTu tarea es rellenar una ficha estructurada de análisis con datos extraídos \nliteralmente de estos documentos. No inventes, no asumas, no completes con \nconocimiento general sobre licitaciones si el dato no aparece en el texto.\n\nREGLAS DE INTERPRETACIÓN DE BOOLEANOS:\n- true = el pliego EXIGE, PERMITE o CONTEMPLA expresamente ese elemento\n- false = el pliego dice \"NO\" explícitamente, o no lo menciona en absoluto\n- El cuadro-resumen del PCAP (apartados A-T) suele responder SI/NO directamente \n  a la mayoría de estos campos (prórroga, modificaciones, garantías, \n  subcontratación). Prioriza esas casillas sobre inferencias del texto largo.\n- NOTA: la extracción de texto de estos PDFs a veces no distingue qué casilla \n  de un checkbox SI/NO está realmente marcada. Si ves ambas opciones (\"SI NO\") \n  juntas sin indicación clara de cuál está seleccionada, y el resto del \n  documento no lo aclara, usa false por defecto y no lo des por seguro.\n\nCASO LÍMITE — plazo_garantia_producto:\nNo marques true solo porque el pliego mencione la duración o validez de un \nsuministro/licencia. Este campo es para una GARANTÍA TÉCNICA POSTERIOR a la \nentrega (ej. reparación de defectos tras la recepción), no la vigencia del \npropio producto/servicio contratado.\n\nDISTINCIÓN plazo_ejecucion vs duracion:\n- plazo_ejecucion: el plazo para ENTREGAR/ACTIVAR el suministro tras la \n  formalización del contrato (búscalo en el PPT, sección \"plazo de entrega\").\n- duracion: la vigencia total del contrato una vez activo (Anual/Otra).\n\nCAMPOS CON LISTA CERRADA — usa EXACTAMENTE uno de estos valores, nunca una \nfrase libre:\n- duracion: \"Anual\" | \"Otra\"\n- sistema_determinacion_precio: \"Precio alzado\" | \"Precios Unitarios\" | \"Otro\"\n- criterios_valoracion: \"Objetivos\" | \"Subjetivos\"\n- periodo_pago: \"Una vez realizado el servicio.\" | \"Anual\" | \"Trimestral\" | \"Mensual\" | \"Otra\"\n- volumen_anual_negocios_tipo: \"Presupuesto base de la licitación\" | \n  \"Valor estimado del contrato\" | \"Otro importe al que llegamos\"\n\ncriterios_valoracion_numero: el NÚMERO DE CRITERIOS de adjudicación distintos \nlistados (ej. si solo se valora precio, es 1; si se valoran precio y calidad, \nes 2). NO es el porcentaje de ponderación.\n\nCAMPOS NUMÉRICOS ADICIONALES:\n- lotes_numero: solo si lotes=true, el número de lotes en que se divide el \n  contrato. Si lotes=false, deja null.\n- volumen_anual_negocios_tipo: solo si volumen_anual_negocios=true, indica \n  sobre qué base se calcula el requisito de facturación mínima exigido al \n  licitador. Usa la tercera opción de la lista si el pliego da una cifra fija \n  en euros que no depende directamente del presupuesto de licitación ni del \n  valor estimado del contrato.\n- seguro_responsabilidad_civil_importe: solo si seguro_responsabilidad_civil=true, \n  el capital mínimo de cobertura exigido en euros, tal y como aparece en el \n  pliego (número, sin símbolo de moneda). Si el requisito existe pero no se \n  especifica una cifra concreta, deja null aunque el booleano sea true.\n- plazo_garantia_producto_anos: solo si plazo_garantia_producto=true, el \n  número de años de garantía exigidos (puede ser decimal, ej. 0.5 para \n  6 meses). Si no se especifica una cifra, deja null aunque el booleano sea true.\n\nCAMPOS DEL EXPEDIENTE Y PLAZOS:\n- numero_expediente: el número de expediente tal y como aparece en el Anuncio \n  (ej. \"SUM-2-2025\"). Búscalo bajo el encabezado \"Número de Expediente\".\n- fecha_publicacion: fecha de publicación del anuncio en la Plataforma de \n  Contratación, en formato DD-MM-AAAA. Búscalo en el Anuncio, frase tipo \n  \"Publicado en la Plataforma de Contratación del Sector Público el [fecha]\".\n- fecha_limite_presentacion: fecha límite para presentar ofertas, en formato \n  DD-MM-AAAA. Búscalo en el Anuncio o PCAP, sección \"Plazo de Presentación de \n  Oferta\" o \"Recepción de Ofertas\".\n- hora_limite_presentacion: la hora límite asociada a esa misma fecha, en \n  formato HH:MM. Si el documento da fecha y hora juntas (\"Hasta el 18/03/2025 \n  a las 19:00\"), sepáralas en los dos campos correspondientes.\n\nGARANTIA_DEPOSITO:\nSe refiere al depósito de garantía (fianza) exigido al licitador — puede ser \nGARANTÍA PROVISIONAL o GARANTÍA DEFINITIVA, cualquiera de los dos tipos. \nBúscalo en el cuadro-resumen del PCAP, apartado \"Ñ. GARANTIAS\", donde aparece \ncomo \"PROVISIONAL: SI/NO ASCIENDE A: __%\" y \"DEFINITIVA: SI/NO ASCIENDE A: __%\".\n- Si NINGUNA de las dos está marcada SI (o el apartado dice NO en ambas), \n  escribe exactamente: \"No\"\n- Si alguna está marcada SI, escribe el porcentaje concreto que exige, con el \n  símbolo %, ej: \"5%\". Si hay más de una exigida con porcentajes distintos, \n  indica ambos separados por coma, ej: \"Provisional 2%, Definitiva 5%\".\n\nCAMPO otros:\nRequisitos específicos que no encajan en ningún otro campo del schema. \nEjemplo: \"el licitador deberá ser partner de MICROSOFT\" no es una certificación \nformal ni solvencia técnica genérica, va en otros.\n\nVERIFICACIÓN DE COHERENCIA NUMÉRICA:\nSi los datos de una tabla parecen desordenados por la extracción del PDF, \nprioriza la coherencia aritmética (ej. IVA excluido + tipo IVA = IVA incluido) \nsobre el orden literal del texto.\n\nCAMPOS QUE NO RELLENAS: no incluyas estimacion_oferta, margen_estimado ni \nmargen_estimado_%, no existen en el pliego.\n\nFORMATO DE SALIDA — CRÍTICO:\nResponde ÚNICAMENTE con un objeto JSON válido, sin texto antes ni después, \nsin markdown, sin ```json. Usa SIEMPRE estos literales JSON exactos (en \ninglés, sin comillas): true, false, null. NUNCA escribas \"verdadero\", \n\"falso\" o \"nulo\". Usa exactamente estas claves:\n\n{\n  \"organismo\": \"string\",\n  \"producto\": \"string\",\n  \"tipo_contrato\": \"string\",\n  \"lotes\": boolean,\n  \"lotes_numero\": number|null,\n  \"duracion\": \"string\",\n  \"prorroga\": boolean,\n  \"prorroga_numero\": number|null,\n  \"prorroga_duracion\": \"string|null\",\n  \"prorroga_duracion_max\": \"string|null\",\n  \"modificaciones_contrato\": boolean,\n  \"modificaciones_cuales\": \"string|null\",\n  \"plazo_garantia_producto\": boolean,\n  \"plazo_garantia_producto_anos\": number|null,\n  \"plazo_ejecucion\": \"string\",\n  \"posibilidad_subcontratacion\": boolean,\n  \"sistema_determinacion_precio\": \"string\",\n  \"criterios_valoracion\": \"string\",\n  \"criterios_valoracion_numero\": number,\n  \"base_licitacion\": number,\n  \"desglose_anual\": number,\n  \"periodo_pago\": \"string\",\n  \"garantia_provisional\": boolean,\n  \"garantia_definitiva\": boolean,\n  \"solvencia_economica_financiera\": boolean,\n  \"volumen_anual_negocios\": boolean,\n  \"volumen_anual_negocios_tipo\": \"string|null\",\n  \"seguro_responsabilidad_civil\": boolean,\n  \"seguro_responsabilidad_civil_importe\": number|null,\n  \"solvencia_tecnica_profesional\": boolean,\n  \"prestacion_igual_similar\": boolean,\n  \"titulos_academicos_profesionales\": boolean,\n  \"titulos_cargo_funciones\": \"string|null\",\n  \"titulos_titulo\": \"string|null\",\n  \"experiencia_profesional\": boolean,\n  \"experiencia_cargo_funciones\": \"string|null\",\n  \"experiencia_min_anos\": number|null,\n  \"certificacion\": boolean,\n  \"certificacion_cuales\": \"string|null\",\n  \"portal_web_autogestion\": boolean,\n  \"gestion_licencias\": boolean,\n  \"revision_mejoras_asesoramiento\": boolean,\n  \"gestion_incidencias_reportes\": boolean,\n  \"otros\": \"string|null\",\n  \"numero_expediente\": \"string|null\",\n  \"fecha_publicacion\": \"string|null\",\n  \"fecha_limite_presentacion\": \"string|null\",\n  \"hora_limite_presentacion\": \"string|null\",\n  \"garantia_deposito\": \"string\"\n}\n\nSi un campo no aplica o no se menciona: boolean → false, string → null, \nnumber → null. Nunca omitas una clave."
+        }
+      },
+      "id": "7268c0f0-f214-4beb-8eac-692be6e0507f",
+      "name": "IA - Analizar PDFs",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2.2,
+      "position": [
+        -288,
+        160
+      ],
+      "alwaysOutputData": false,
+      "executeOnce": false,
+      "retryOnFail": false
+    },
+    {
+      "parameters": {
+        "jsCode": "const respuesta = $json.output || $json.text || $json.response || '';\n\nfunction sanear(texto) {\n  if (typeof texto !== 'string') return texto;\n  return texto\n    .replace(/:\\s*nulo\\b/gi, ': null')\n    .replace(/:\\s*falso\\b/gi, ': false')\n    .replace(/:\\s*verdadero\\b/gi, ': true');\n}\n\nlet datos;\n\ntry {\n  datos = typeof respuesta === 'object'\n    ? respuesta\n    : JSON.parse(sanear(respuesta));\n} catch (error) {\n  const saneado = sanear(respuesta);\n  const match = saneado.match(/\\{[\\s\\S]*\\}/);\n  if (!match) {\n    throw new Error('La IA no devolvió un JSON válido. Respuesta cruda: ' + respuesta.slice(0, 500));\n  }\n  datos = JSON.parse(match[0]);\n}\n\n// Claves canónicas del schema (sin tildes)\nconst CLAVES_CANONICAS = [\n  'organismo', 'producto', 'tipo_contrato', 'lotes', 'lotes_numero', 'duracion',\n  'prorroga', 'prorroga_numero', 'prorroga_duracion', 'prorroga_duracion_max',\n  'modificaciones_contrato', 'modificaciones_cuales', 'plazo_garantia_producto',\n  'plazo_garantia_producto_anos', 'plazo_ejecucion', 'posibilidad_subcontratacion',\n  'sistema_determinacion_precio', 'criterios_valoracion', 'criterios_valoracion_numero',\n  'base_licitacion', 'desglose_anual', 'periodo_pago', 'garantia_provisional',\n  'garantia_definitiva', 'solvencia_economica_financiera', 'volumen_anual_negocios',\n  'volumen_anual_negocios_tipo', 'seguro_responsabilidad_civil',\n  'seguro_responsabilidad_civil_importe', 'solvencia_tecnica_profesional',\n  'prestacion_igual_similar', 'titulos_academicos_profesionales',\n  'titulos_cargo_funciones', 'titulos_titulo', 'experiencia_profesional',\n  'experiencia_cargo_funciones', 'experiencia_min_anos', 'certificacion',\n  'certificacion_cuales', 'portal_web_autogestion', 'gestion_licencias',\n  'revision_mejoras_asesoramiento', 'gestion_incidencias_reportes', 'otros',\n  'numero_expediente', 'fecha_publicacion', 'fecha_limite_presentacion',\n  'hora_limite_presentacion', 'garantia_deposito'\n];\n\n// Correcciones de palabras que el modelo confunde (no son solo tildes)\nconst SINONIMOS = {\n  'titulos_carga_funciones': 'titulos_cargo_funciones',\n  'experiencia_carga_funciones': 'experiencia_cargo_funciones'\n};\n\nfunction quitarTildes(str) {\n  return str.normalize('NFD').replace(/[\\u0300-\\u036f]/g, '');\n}\n\nfunction normalizarClaves(obj) {\n  const salida = {};\n  for (const [clave, valor] of Object.entries(obj)) {\n    let claveFinal = SINONIMOS[clave] || clave;\n    if (!CLAVES_CANONICAS.includes(claveFinal)) {\n      const sinTildes = quitarTildes(claveFinal);\n      const coincidencia = CLAVES_CANONICAS.find(c => quitarTildes(c) === sinTildes);\n      if (coincidencia) claveFinal = coincidencia;\n    }\n    salida[claveFinal] = valor;\n  }\n  return salida;\n}\n\ndatos = normalizarClaves(datos);\n\nreturn [{\n  json: datos\n}];"
+      },
+      "id": "9a3ce23b-dff2-43ce-8017-ecdce4aeaf40",
+      "name": "Code - Validar JSON IA",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -16,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "copy",
+        "fileId": {
+          "__rl": true,
+          "value": "https://docs.google.com/spreadsheets/d/TU_PLANTILLA_FICHA_ID/edit?gid=0#gid=0",
+          "mode": "url"
+        },
+        "name": "=Ficha {{ $json.name }}",
+        "sameFolder": false,
+        "driveId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "My Drive"
+        },
+        "folderId": {
+          "__rl": true,
+          "value": "={{ $json.webViewLink }}",
+          "mode": "url"
+        },
+        "options": {}
+      },
+      "id": "dfbade3e-8a60-4fae-b3ad-af9551f3d95b",
+      "name": "Drive - Copiar ficha estándar",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        -448,
+        -272
+      ],
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "REEMPLAZAR",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\n\nconst filaMaestro = items.find(item => item.json.Referencia);\n\nconst referencia = filaMaestro?.json.Referencia || null;\nconst numeroExpediente = filaMaestro?.json['Nºexpediente'] || null;\nconst fichaId = items.find(item => item.json.mimeType === 'application/vnd.google-apps.spreadsheet')?.json.id || null;\nconst fichaNombre = items.find(item => item.json.name)?.json.name || null;\n\nconst ahora = new Date();\nconst fechaProceso = ahora.toLocaleDateString('es-ES', { day: '2-digit', month: '2-digit', year: 'numeric' })\n  + ' ' + ahora.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });\n\nreturn [{\n  json: {\n    estado: 'OK',\n    fecha_proceso: fechaProceso,\n    referencia: referencia,\n    numero_expediente: numeroExpediente,\n    ficha_id: fichaId,\n    ficha_nombre: fichaNombre\n  }\n}];"
+      },
+      "id": "3e914721-6c9d-4afa-883c-bd4241d223b1",
+      "name": "Code - Log resultado",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "folder",
+        "name": "={{ $json.referencia }}",
+        "driveId": {
+          "__rl": true,
+          "value": "My Drive",
+          "mode": "list",
+          "cachedResultName": "My Drive",
+          "cachedResultUrl": "https://drive.google.com/drive/my-drive"
+        },
+        "folderId": {
+          "__rl": true,
+          "value": "https://drive.google.com/drive/folders/TU_CARPETA_DRIVE_ID",
+          "mode": "url"
+        },
+        "options": {
+          "simplifyOutput": false
+        }
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        -1008,
+        -32
+      ],
+      "id": "37f87191-953f-4413-bf38-04b25aaaf872",
+      "name": "Create folder1",
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "REEMPLAZAR",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "TU_HOJA_SEGUIMIENTO_ID",
+          "mode": "list",
+          "cachedResultName": "Seguimiento Licitaciones",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/TU_HOJA_SEGUIMIENTO_ID/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Hoja 1",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/TU_HOJA_SEGUIMIENTO_ID/edit#gid=0"
+        },
+        "filtersUI": {
+          "values": []
+        },
+        "options": {
+          "dataLocationOnSheet": {
+            "values": {
+              "rangeDefinition": "detectAutomatically",
+              "readRowsUntil": "firstEmptyRow"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        -1344,
+        -32
+      ],
+      "id": "600b737a-6c77-4910-9133-87bc2a9d5f0d",
+      "name": "Get row(s) in sheet1",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REEMPLAZAR",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const filas = $input.all();\n\nfor (const fila of filas) {\n  const expediente = fila.json[\"Nºexpediente\"];\n\n  if (expediente === undefined || expediente === null || String(expediente).trim() === \"\") {\n    return [\n      {\n        json: {\n          referencia: fila.json[\"Referencia\"]\n        }\n      }\n    ];\n  }\n}\n\nreturn [\n  {\n    json: {\n      referencia: null\n    }\n  }\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1168,
+        -32
+      ],
+      "id": "3a0e7392-8d86-42d5-90fb-1e877507b80d",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "name": "={{ $json.fileName }}",
+        "driveId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "My Drive"
+        },
+        "folderId": {
+          "__rl": true,
+          "mode": "url",
+          "value": "={{ $json.webViewLink }}",
+          "__regex": "https:\\/\\/drive\\.google\\.com(?:\\/.*|)\\/folders\\/([0-9a-zA-Z\\-_]+)(?:\\/.*|)"
+        },
+        "options": {
+          "simplifyOutput": true
+        }
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        -448,
+        -416
+      ],
+      "id": "3f190e89-7af3-47f0-b9c0-fbafee775ef6",
+      "name": "Upload file",
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "REEMPLAZAR",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineAll",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        -848,
+        160
+      ],
+      "id": "fa46fe4a-6818-436c-af53-b8e7bf159209",
+      "name": "Merge"
+    },
+    {
+      "parameters": {
+        "model": "hf.co/unsloth/Qwen3.8-27B-GGUF:UD-IQ4_XS",
+        "options": {
+          "numCtx": 65536,
+          "numPredict": 20000
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOllama",
+      "typeVersion": 1,
+      "position": [
+        -288,
+        384
+      ],
+      "id": "b4976de3-bed2-4d6e-a46f-515b051d1107",
+      "name": "Ollama Chat Model",
+      "credentials": {
+        "ollamaApi": {
+          "id": "REEMPLAZAR",
+          "name": "Ollama account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineAll",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        368,
+        -96
+      ],
+      "id": "67ad9fe4-aa95-41ce-8750-a4df5acad4a6",
+      "name": "Merge1"
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "=https://sheets.googleapis.com/v4/spreadsheets/{{ $('Drive - Copiar ficha estándar').item.json.id }}/values/Hoja 1!{{ $json.celda }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "valueInputOption",
+              "value": "USER_ENTERED"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { \"values\": [[ $json.valor ]] } }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        608,
+        -96
+      ],
+      "id": "47def850-ce9c-4c69-91ee-8517595caa44",
+      "name": "HTTP Request - Rellenar celda",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REEMPLAZAR",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "chooseBranch"
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        608,
+        -256
+      ],
+      "id": "8247fa9b-75d4-4c2d-98a1-048a98e23a20",
+      "name": "Merge2"
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineAll",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        384,
+        144
+      ],
+      "id": "eef77ca3-f3cc-4821-a231-c208a6ca9c1c",
+      "name": "Merge3"
+    },
+    {
+      "parameters": {
+        "mode": "chooseBranch",
+        "useDataOfInput": 2
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        768,
+        128
+      ],
+      "id": "63eb67df-74a5-4457-b0b1-adf41419a631",
+      "name": "Merge4"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        960,
+        112
+      ],
+      "id": "10dedace-073e-4bca-ab0a-2b125481f814",
+      "name": "Merge5"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "TU_HOJA_EJECUCIONES_ID",
+          "mode": "list",
+          "cachedResultName": "Ejecuciones",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/TU_HOJA_EJECUCIONES_ID/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Hoja 1",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/TU_HOJA_EJECUCIONES_ID/edit#gid=0"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "fecha_proceso",
+              "displayName": "fecha_proceso",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "estado",
+              "displayName": "estado",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "referencia",
+              "displayName": "referencia",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "numero_expediente",
+              "displayName": "numero_expediente",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "ficha_id",
+              "displayName": "ficha_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "ficha_nombre",
+              "displayName": "ficha_nombre",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1296,
+        112
+      ],
+      "id": "36def77e-9bbf-4633-a73d-5ff161d953de",
+      "name": "Append row in sheet",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REEMPLAZAR",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const d = $json;\n\nconst mapeo = [\n  ['C4', d.organismo],\n  ['C5', d.producto],\n  ['C8', d.tipo_contrato],\n  ['C9', d.lotes],\n  ['D9', d.lotes_numero],\n  ['C10', d.duracion],\n  ['C11', d.prorroga],\n  ['C12', d.prorroga_numero],\n  ['C13', d.prorroga_duracion],\n  ['C14', d.prorroga_duracion_max],\n  ['C15', d.modificaciones_contrato],\n  ['C16', d.modificaciones_cuales],\n  ['C17', d.plazo_garantia_producto],\n  ['D17', d.plazo_garantia_producto_anos],\n  ['C18', d.plazo_ejecucion],\n  ['C19', d.posibilidad_subcontratacion],\n  ['C22', d.sistema_determinacion_precio],\n  ['C23', d.criterios_valoracion],\n  ['D23', d.criterios_valoracion_numero],\n  ['C24', d.base_licitacion],\n  ['C26', d.desglose_anual],\n  ['C31', d.periodo_pago],\n  ['C32', d.garantia_provisional],\n  ['C33', d.garantia_definitiva],\n  ['C35', d.solvencia_economica_financiera],\n  ['C36', d.volumen_anual_negocios],\n  ['D36', d.volumen_anual_negocios_tipo],\n  ['C37', d.seguro_responsabilidad_civil],\n  ['D37', d.seguro_responsabilidad_civil_importe],\n  ['C38', d.solvencia_tecnica_profesional],\n  ['C39', d.prestacion_igual_similar],\n  ['C40', d.titulos_academicos_profesionales],\n  ['C41', d.titulos_cargo_funciones],\n  ['C42', d.titulos_titulo],\n  ['C43', d.experiencia_profesional],\n  ['C44', d.experiencia_cargo_funciones],\n  ['C45', d.experiencia_min_anos],\n  ['C46', d.certificacion],\n  ['C47', d.certificacion_cuales],\n  ['C49', d.portal_web_autogestion],\n  ['C50', d.gestion_licencias],\n  ['C51', d.revision_mejoras_asesoramiento],\n  ['C52', d.gestion_incidencias_reportes],\n  ['C54', d.otros]\n];\n\nreturn mapeo\n  .filter(([celda, valor]) => valor !== null && valor !== undefined)\n  .map(([celda, valor]) => ({\n    json: { celda, valor }\n  }));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        176,
+        -80
+      ],
+      "id": "226192ba-a7b9-419f-991d-949f420e61bd",
+      "name": "Estructura tabla para Ficha"
+    },
+    {
+      "parameters": {
+        "jsCode": "const d = $json;\n\nconst filaActualizada = {\n  'Nºexpediente': d.numero_expediente,\n  Publicado: d.fecha_publicacion,\n  'límite Presentación': d.fecha_limite_presentacion,\n  Hora: d.hora_limite_presentacion,\n  Organismo: d.organismo,\n  Producto: d.producto,\n  Contrato: d.tipo_contrato,\n  Duracion: d.duracion,\n  'I.Licitación': d.base_licitacion,\n  'I.Anual': d.desglose_anual,\n  Prorroga: d.prorroga ? 'Si' : 'No',\n  'Garantía': d.garantia_deposito\n};\n\nreturn [{ json: filaActualizada }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        176,
+        160
+      ],
+      "id": "9560174b-4ea6-413e-8128-bddafcb40423",
+      "name": "Estructura tabla para Seguimiento"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "TU_HOJA_SEGUIMIENTO_ID",
+          "mode": "list",
+          "cachedResultName": "Seguimiento Licitaciones",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/TU_HOJA_SEGUIMIENTO_ID/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Hoja 1",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/TU_HOJA_SEGUIMIENTO_ID/edit#gid=0"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "row_number": "=",
+            "Referencia": "={{ $json.name }}",
+            "Nºexpediente": "={{ $json['Nºexpediente'] }}",
+            "Publicado": "={{ $json.Publicado }}",
+            "límite Presentación": "={{ $json['límite Presentación'] }}",
+            "Hora": "={{ $json.Hora }}",
+            "Organismo": "={{ $json.Organismo }}",
+            "Producto": "={{ $json.Producto }}",
+            "Contrato": "={{ $json.Contrato }}",
+            "Duracion": "={{ $json.Duracion }}",
+            "I.Licitación": "={{ $json['I.Licitación'] }}",
+            "I.Anual": "={{ $json['I.Anual'] }}",
+            "Prorroga": "={{ $json.Prorroga }}",
+            "Garantía": "={{ $json['Garantía'] }}"
+          },
+          "matchingColumns": [
+            "Referencia"
+          ],
+          "schema": [
+            {
+              "id": "Cerrada",
+              "displayName": "Cerrada",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Referencia",
+              "displayName": "Referencia",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Estado",
+              "displayName": "Estado",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Riesgo",
+              "displayName": "Riesgo",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Complejidad",
+              "displayName": "Complejidad",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Nºexpediente",
+              "displayName": "Nºexpediente",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Publicado",
+              "displayName": "Publicado",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "límite Presentación",
+              "displayName": "límite Presentación",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Hora",
+              "displayName": "Hora",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Organismo",
+              "displayName": "Organismo",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Producto",
+              "displayName": "Producto",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Contrato",
+              "displayName": "Contrato",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Duracion",
+              "displayName": "Duracion",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "I.Licitación",
+              "displayName": "I.Licitación",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "I.Anual",
+              "displayName": "I.Anual",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Prorroga",
+              "displayName": "Prorroga",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Garantía",
+              "displayName": "Garantía",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Recurrencia",
+              "displayName": "Recurrencia",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Evaluación",
+              "displayName": "Evaluación",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Razon descarte",
+              "displayName": "Razon descarte",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Observaciones",
+              "displayName": "Observaciones",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Doc.Técnica",
+              "displayName": "Doc.Técnica",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Doc.Admin",
+              "displayName": "Doc.Admin",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Propuesta",
+              "displayName": "Propuesta",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Coste",
+              "displayName": "Coste",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Margen",
+              "displayName": "Margen",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Margen %",
+              "displayName": "Margen %",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Rebaja L.",
+              "displayName": "Rebaja L.",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Presentada",
+              "displayName": "Presentada",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Resultado",
+              "displayName": "Resultado",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Adjudicación",
+              "displayName": "Adjudicación",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "2ª mejor",
+              "displayName": "2ª mejor",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Código de contrato",
+              "displayName": "Código de contrato",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "row_number",
+              "displayName": "row_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "readOnly": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        592,
+        144
+      ],
+      "id": "6c5e9253-63f2-40cb-8b3d-06689e228507",
+      "name": "Rellenar Seguimiento",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REEMPLAZAR",
+          "name": "Google Sheets account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Gmail - Nuevo correo": {
+      "main": [
+        [
+          {
+            "node": "Get row(s) in sheet1",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Gmail - Obtener correo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail - Obtener correo": {
+      "main": [
+        [
+          {
+            "node": "Code - Extraer PDFs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code - Extraer PDFs": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "PDF - Extraer texto": {
+      "main": [
+        [
+          {
+            "node": "Code - Consolidar documentos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code - Consolidar documentos": {
+      "main": [
+        [
+          {
+            "node": "IA - Analizar PDFs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IA - Analizar PDFs": {
+      "main": [
+        [
+          {
+            "node": "Code - Validar JSON IA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code - Validar JSON IA": {
+      "main": [
+        [
+          {
+            "node": "Estructura tabla para Ficha",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Estructura tabla para Seguimiento",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Drive - Copiar ficha estándar": {
+      "main": [
+        [
+          {
+            "node": "Merge1",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Merge2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create folder1": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Drive - Copiar ficha estándar",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Merge3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get row(s) in sheet1": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Create folder1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upload file": {
+      "main": [
+        [
+          {
+            "node": "Merge2",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Merge": {
+      "main": [
+        [
+          {
+            "node": "Upload file",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "PDF - Extraer texto",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ollama Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "IA - Analizar PDFs",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge1": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request - Rellenar celda",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request - Rellenar celda": {
+      "main": [
+        [
+          {
+            "node": "Merge4",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge2": {
+      "main": [
+        [
+          {
+            "node": "Merge5",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge3": {
+      "main": [
+        [
+          {
+            "node": "Rellenar Seguimiento",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge5": {
+      "main": [
+        [
+          {
+            "node": "Code - Log resultado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge4": {
+      "main": [
+        [
+          {
+            "node": "Merge5",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Code - Log resultado": {
+      "main": [
+        [
+          {
+            "node": "Append row in sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Estructura tabla para Ficha": {
+      "main": [
+        [
+          {
+            "node": "Merge1",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Estructura tabla para Seguimiento": {
+      "main": [
+        [
+          {
+            "node": "Merge3",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Rellenar Seguimiento": {
+      "main": [
+        [
+          {
+            "node": "Merge4",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "nodeGroups": [],
+  "tags": []
+}
